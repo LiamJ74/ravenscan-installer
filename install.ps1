@@ -38,6 +38,41 @@ Write-Host "  Creating installation directory: $InstallDir"
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Set-Location $InstallDir
 
+# -----------------------------------------------------------------------------
+# Generate .env with a master key. The master key is the ONLY secret kept on
+# disk — all sensitive values (license, credentials) are encrypted in SQLite
+# using this key. The key is generated once and never regenerated so that a
+# reinstall preserves access to the existing encrypted data volume.
+# -----------------------------------------------------------------------------
+$keepExistingKey = $false
+if (Test-Path '.env') {
+    $envContent = Get-Content '.env' -Raw
+    if ($envContent -match '(?m)^RAVENSCAN_SECRET_KEY=') {
+        Write-Host "  [OK] Existing .env detected — keeping current master key" -ForegroundColor Green
+        $keepExistingKey = $true
+    }
+}
+if (-not $keepExistingKey) {
+    $bytes = New-Object 'byte[]' 32
+    [System.Security.Cryptography.RandomNumberGenerator]::Create().GetBytes($bytes)
+    $MasterKey = ($bytes | ForEach-Object { $_.ToString('x2') }) -join ''
+    $envBody = @"
+# Ravenscan local configuration
+# ---------------------------------------------------------------------------
+# RAVENSCAN_SECRET_KEY is the master key used to encrypt secrets stored in
+# SQLite (license key, credentials, etc.). Keep this file private.
+# It was generated once on install; do NOT regenerate it — existing encrypted
+# data would become unreadable.
+RAVENSCAN_SECRET_KEY=$MasterKey
+
+# Runtime
+RAVENSCAN_PORT=$Port
+TZ=Europe/Zurich
+"@
+    Set-Content -Path '.env' -Value $envBody -Encoding UTF8
+    Write-Host "  [OK] Generated .env with new master key" -ForegroundColor Green
+}
+
 Write-Host "  Writing docker-compose.yml..."
 $Compose = @"
 services:
@@ -45,12 +80,12 @@ services:
     image: $Image
     container_name: ravenscan
     restart: unless-stopped
+    env_file:
+      - .env
     ports:
-      - "${Port}:8080"
+      - "`${RAVENSCAN_PORT:-8080}:8080"
     volumes:
       - ravenscan-data:/home/ravenscan/.ravenscan
-    environment:
-      - TZ=Europe/Zurich
     # Uncomment for SYN scan / ARP discovery:
     # cap_add:
     #   - NET_RAW
@@ -109,6 +144,8 @@ Write-Host "  Useful commands:"
 Write-Host "    .\start.ps1   - Start the scanner"
 Write-Host "    .\stop.ps1    - Stop the scanner"
 Write-Host "    .\update.ps1  - Update to latest version"
+Write-Host ""
+Write-Host "  [!] Back up .env — it holds the master key for your encrypted secrets." -ForegroundColor Yellow
 Write-Host ""
 
 Start-Process "http://localhost:$Port"

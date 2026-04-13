@@ -38,6 +38,37 @@ echo "  Creating installation directory: ${INSTALL_DIR}"
 mkdir -p "${INSTALL_DIR}"
 cd "${INSTALL_DIR}"
 
+# -----------------------------------------------------------------------------
+# Generate .env with a master key. The master key is the ONLY secret kept on
+# disk — all sensitive values (license, credentials) are encrypted in SQLite
+# using this key. The key is generated once and never regenerated, so that
+# a reinstall preserves access to the existing encrypted data volume.
+# -----------------------------------------------------------------------------
+if [ -f ".env" ] && grep -q "^RAVENSCAN_SECRET_KEY=" .env; then
+    echo "  ✓ Existing .env detected — keeping current master key"
+else
+    if command -v openssl &> /dev/null; then
+        MASTER_KEY=$(openssl rand -hex 32)
+    else
+        MASTER_KEY=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d ' \n')
+    fi
+    cat > .env <<ENV
+# Ravenscan local configuration
+# ---------------------------------------------------------------------------
+# RAVENSCAN_SECRET_KEY is the master key used to encrypt secrets stored in
+# SQLite (license key, credentials, etc.). Keep this file private (chmod 600).
+# It was generated once on install; do NOT regenerate it — existing encrypted
+# data would become unreadable.
+RAVENSCAN_SECRET_KEY=${MASTER_KEY}
+
+# Runtime
+RAVENSCAN_PORT=${PORT}
+TZ=Europe/Zurich
+ENV
+    chmod 600 .env
+    echo "  ✓ Generated .env with new master key"
+fi
+
 echo "  Writing docker-compose.yml..."
 cat > docker-compose.yml <<COMPOSE
 services:
@@ -45,12 +76,12 @@ services:
     image: ${IMAGE}
     container_name: ravenscan
     restart: unless-stopped
+    env_file:
+      - .env
     ports:
-      - "${PORT}:8080"
+      - "\${RAVENSCAN_PORT:-8080}:8080"
     volumes:
       - ravenscan-data:/home/ravenscan/.ravenscan
-    environment:
-      - TZ=Europe/Zurich
     # Uncomment for SYN scan / ARP discovery:
     # cap_add:
     #   - NET_RAW
@@ -115,6 +146,8 @@ echo "  Useful commands:"
 echo "    ./start.sh   - Start the scanner"
 echo "    ./stop.sh    - Stop the scanner"
 echo "    ./update.sh  - Update to latest version"
+echo ""
+echo "  ⚠  Back up .env — it holds the master key for your encrypted secrets."
 echo ""
 
 if command -v open &> /dev/null; then
