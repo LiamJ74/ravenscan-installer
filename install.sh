@@ -139,6 +139,31 @@ UPDATE
 chmod +x update.sh
 
 echo ""
+echo "  Verifying image signature..."
+if [ "${SKIP_COSIGN_VERIFY:-}" != "1" ]; then
+    if command -v cosign &> /dev/null; then
+        if cosign verify \
+            --certificate-identity-regexp="^https://github.com/LiamJ74/" \
+            --certificate-oidc-issuer="https://token.actions.githubusercontent.com" \
+            "${IMAGE}" > /dev/null 2>&1; then
+            echo "  ✓ Signature valid: ${IMAGE}"
+        else
+            if [ "${STRICT_COSIGN_VERIFY:-}" = "1" ]; then
+                echo "  ✗ Signature verification FAILED (STRICT_COSIGN_VERIFY=1)"
+                exit 1
+            fi
+            echo "  ⚠ Signature missing or invalid (continuing — set STRICT_COSIGN_VERIFY=1 to enforce)"
+        fi
+    else
+        if [ "${STRICT_COSIGN_VERIFY:-}" = "1" ]; then
+            echo "  ✗ cosign required (STRICT_COSIGN_VERIFY=1). Install: https://docs.sigstore.dev/cosign/installation"
+            exit 1
+        fi
+        echo "  ⚠ cosign not installed — skipping (set STRICT_COSIGN_VERIFY=1 to enforce)"
+    fi
+fi
+
+echo ""
 echo "  Pulling Docker image..."
 docker compose pull
 
